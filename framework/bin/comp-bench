@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# comp-bench -- Defects4J-style CLI for the compiler bug benchmark.
+#
+# This is a thin shell shim that invokes the Python CLI module.
+# Add the directory containing this script to your PATH:
+#   export PATH=/path/to/comp-bench/framework/bin:$PATH
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+FRAMEWORK_DIR="$(dirname "$SCRIPT_DIR")"
+
+PYTHONPATH="$FRAMEWORK_DIR" exec python3 -m core.cli "$@"

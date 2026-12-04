@@ -1,0 +1,4 @@
+# Mutation tool binaries (ELF, ~5GB total).
+# See ../README.md for instructions on populating this directory.
+*
+!.gitignore

@@ -1,0 +1,80 @@
+## Task
+
+Create a differential test file for the given LLVM compiler bug.
+
+A differential test runs the same input through two compiler versions (buggy vs fixed) and detects the bug by comparing their behavior.
+
+## Bug Information
+
+### Instance ID
+{instance_id}
+
+### Bug Report URL
+{url}
+
+### Bug Report & Comments
+{problem_statement}
+
+### Original Test Patch
+```diff
+{test_patch}
+```
+
+### Compiler Fix Patch
+```diff
+{fix_patch}
+```
+
+### Failing Tests (FAIL on buggy compiler, PASS on fixed compiler)
+{fail_to_pass}
+
+---
+
+## Environment (ready to use)
+
+- **Buggy compiler**: `/home/build/bin/` (contains the bug)
+- **Fixed compiler**: `/home/build-ref/bin/` (bug fixed)
+- **LLVM source**: `/home/llvm-project` (checked out at the buggy commit)
+- **Test directory**: `/home/llvm-project/clang/test/comp-bench-diff/` (pre-created with `lit.cfg.py`)
+- **Test runner**: `/home/run_diff_test.sh` (runs llvm-lit on the test directory)
+
+## Instructions
+
+Create a **minimal** test source file in `/home/llvm-project/clang/test/comp-bench-diff/` that triggers different behavior between the buggy and fixed compilers.
+
+### RUN line format
+
+Use `%diff_run` to invoke compiler tools — it runs the tool with both compilers and compares outputs automatically.
+
+| Extension | Comment | Example |
+|-----------|---------|---------|
+| .c .cpp .cc .i | `//` | `// RUN: %diff_run clang -O2 %s -o %t` |
+| .ll | `;` | `; RUN: %diff_run opt -passes=instcombine %s -o %t` |
+| .mir | `#` | `# RUN: %diff_run llc %s -o %t` |
+| .f90 .F90 .f .F | `!` | `! RUN: %diff_run flang -O2 %s -o %t` |
+| .s .td | `#` | `# RUN: %diff_run llvm-mc %s -o %t` |
+
+Rules:
+- Do NOT use `CHECK:` / `FileCheck` — diff testing compares behavior, not patterns
+- Use `%diff_run <tool>` instead of `<tool>` directly
+- `%s` = current test file, `%t` = temporary output
+- Keep the test minimal — only what's needed to trigger the bug
+
+### Verify
+
+Run `/home/run_diff_test.sh` to check your test.
+
+- **FAIL** = success (buggy and fixed compilers differ — bug detected)
+- **PASS** = not yet working — analyze the output, modify the test, and retry (up to 5 iterations)
+
+### Output
+
+When done, output your test file(s) as a unified diff wrapped in tags:
+
+<diff_test_patch>
+--- /dev/null
++++ b/clang/test/comp-bench-diff/test.c
+@@ -0,0 +1,M @@
++; RUN: %diff_run clang ...
++... (test file content)
+</diff_test_patch>

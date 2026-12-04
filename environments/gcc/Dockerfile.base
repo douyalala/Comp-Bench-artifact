@@ -1,0 +1,98 @@
+# Comp-Bench GCC Base Image
+#
+# Extends the GCC build environment by:
+#   1. Cloning gcc.git at a chosen median commit (--filter=blob:none)
+#   2. Running a full out-of-tree configure + make
+#   3. Storing the median commit SHA so the CLI can perform incremental checkouts
+#
+# Build:
+#   docker build -f environments/gcc/Dockerfile.base \
+#                --build-arg GCC_MEDIAN_COMMIT=<sha> \
+#                -t comp-bench-gcc:base .
+#
+# Push:
+#   docker tag  comp-bench-gcc:base michaelchennju/comp-bench:gcc-base
+#   docker push michaelchennju/comp-bench:gcc-base
+
+# ── Stage: deps (OS packages + ccache + empty dirs) ──────────────────────────
+FROM ubuntu:22.04 AS deps
+RUN chmod 1777 /tmp
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    g++ \
+    gcc-multilib \
+    g++-multilib \
+    flex \
+    bison \
+    libgmp-dev \
+    libmpfr-dev \
+    libmpc-dev \
+    libisl-dev \
+    make \
+    ninja-build \
+    cmake \
+    texinfo \
+    dejagnu \
+    expect \
+    tcl \
+    zlib1g-dev \
+    libzstd-dev \
+    git \
+    curl \
+    wget \
+    ca-certificates \
+    tmux \
+    python3 \
+    python3-pip \
+    ccache \
+    zstd \
+    subversion \
+    && rm -rf /var/lib/apt/lists/*
+
+# Configure ccache with generous cache for GCC builds
+RUN ccache -M 50G
+
+RUN mkdir -p /home/gcc /home/build /home/install
+
+# ── Stage: full build (clone + configure + make) ─────────────────────────────
+FROM deps
+
+ARG GCC_MEDIAN_COMMIT
+ARG GCC_REPO=https://github.com/gcc-mirror/gcc.git
+ARG GCC_CLONE_EXTRA_ARGS="--filter=blob:none"
+
+RUN test -n "$GCC_MEDIAN_COMMIT" || \
+    (echo "ERROR: --build-arg GCC_MEDIAN_COMMIT=<sha> is required" && exit 1)
+
+RUN git clone $GCC_CLONE_EXTRA_ARGS "$GCC_REPO" /home/gcc && \
+    cd /home/gcc && \
+    git checkout "$GCC_MEDIAN_COMMIT"
+
+# ── POST-SOURCE: everything below runs after source is present ────────────────
+ARG SKIP_BUILD=false
+ARG BUILD_COVERAGE=false
+
+RUN git -C /home/gcc rev-parse HEAD > /home/.base_commit && \
+    echo "Base commit: $(cat /home/.base_commit)"
+
+# Copy build script into the image and run a full build
+COPY environments/gcc/build.sh /home/build.sh
+
+RUN if [ "$SKIP_BUILD" = "true" ]; then \
+        echo "Skipping build (--no-build mode)"; \
+    else \
+        if [ "$BUILD_COVERAGE" = "true" ]; then EXTRA="--coverage"; else EXTRA=""; fi; \
+        bash /home/build.sh \
+            --repo-dir    /home/gcc \
+            --build-dir   /home/build \
+            --install-dir /home/install \
+            ${EXTRA} \
+        && echo "GCC base build complete"; \
+    fi
+
+WORKDIR /home
+CMD ["/bin/bash"]

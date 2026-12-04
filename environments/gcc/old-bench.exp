@@ -1,0 +1,152 @@
+# old-bench.exp - Differential testing harness for old GCC benchmark
+#
+# Implements two test modes based on directives in the C source file:
+#   wrongcode: compile with pass_opt and fail_opt, compare outputs
+#   crash:     compile with fail_opt, check for compiler ICE
+#
+# Directives in the C source (as comments):
+#   /* { old-bench-type "wrongcode" } */
+#   /* { old-bench-pass-opt "-O0" } */
+#   /* { old-bench-fail-opt "-O1" } */
+
+load_lib gcc-defs.exp
+load_lib target-supports.exp
+
+# Extract a directive value from source file comments.
+# Looks for: /* { old-bench-<key> "<value>" } */
+proc old_bench_extract { src key } {
+    set fd [open $src r]
+    set content [read $fd]
+    close $fd
+    if {[regexp "old-bench-$key\\s+\"(\[^\"\]*)\"" $content match value]} {
+        return $value
+    }
+    return ""
+}
+
+proc old_bench_init {} {
+    global GCC_UNDER_TEST
+    if {![info exists GCC_UNDER_TEST]} {
+        set GCC_UNDER_TEST [find_gcc]
+    }
+}
+
+proc old_bench_finish {} {
+}
+
+proc old_bench_run_test { src } {
+    global tmpdir
+
+    set testname [file tail $src]
+    set type [old_bench_extract $src "type"]
+    set passopt [old_bench_extract $src "pass-opt"]
+    set failopt [old_bench_extract $src "fail-opt"]
+
+    # Check for mutant-option override (from --mutant-option via test.sh)
+    global env
+    if {[info exists env(TARGET_OPTIMIZATION_LEVEL_FILE)]} {
+        set optfile $env(TARGET_OPTIMIZATION_LEVEL_FILE)
+        if {[file exists $optfile]} {
+            set fd [open $optfile r]
+            set override [string trim [read $fd]]
+            close $fd
+            if {$override ne ""} {
+                set failopt $override
+            }
+        }
+    }
+
+    if { $type eq "" } {
+        unsupported "$testname: missing old-bench-type directive"
+        return
+    }
+    if { $failopt eq "" } {
+        unsupported "$testname: missing old-bench-fail-opt directive"
+        return
+    }
+
+    if { $type eq "crash" } {
+        # Crash test: compile with fail_opt, expect ICE
+        set opts {}
+        foreach flag $failopt { lappend opts "additional_flags=$flag" }
+        set result [gcc_target_compile $src "$tmpdir/crash_test.o" object $opts]
+        if { $result ne "" } {
+            fail "$testname: compiler crashed with $failopt (bug triggered)"
+        } else {
+            pass "$testname: compiler did not crash with $failopt (bug not triggered)"
+        }
+        return
+    }
+
+    # Wrongcode differential test
+    if { $passopt eq "" } {
+        unsupported "$testname: wrongcode bug missing old-bench-pass-opt"
+        return
+    }
+
+    # 1. Compile with pass_opt
+    set pass_exe "$tmpdir/old_bench_pass"
+    set opts {}
+    foreach flag $passopt { lappend opts "additional_flags=$flag" }
+    set result [gcc_target_compile $src $pass_exe executable $opts]
+    if { $result ne "" } {
+        fail "$testname: failed to compile with pass_opt ($passopt)"
+        return
+    }
+
+    # 2. Run pass executable
+    set status [remote_exec host $pass_exe]
+    set pass_exit [lindex $status 0]
+    set pass_output [lindex $status 1]
+
+    if { $pass_exit != 0 } {
+        fail "$testname: pass_opt executable crashed (exit=$pass_exit)"
+        file delete -force $pass_exe
+        return
+    }
+
+    # 3. Compile with fail_opt
+    set fail_exe "$tmpdir/old_bench_fail"
+    set opts {}
+    foreach flag $failopt { lappend opts "additional_flags=$flag" }
+    set result [gcc_target_compile $src $fail_exe executable $opts]
+    if { $result ne "" } {
+        # fail_opt compile failure (could be a crash bug in disguise)
+        fail "$testname: failed to compile with fail_opt ($failopt)"
+        file delete -force $pass_exe
+        return
+    }
+
+    # 4. Run fail executable
+    set status [remote_exec host $fail_exe]
+    set fail_exit [lindex $status 0]
+    set fail_output [lindex $status 1]
+
+    # 5. Compare outputs and exit codes
+    # Note: remote_exec may return empty output on crash; check both output
+    # and exit code. A non-zero exit from the fail executable (e.g. segfault)
+    # when pass executable exited normally is also a bug indicator.
+    if { $pass_output eq $fail_output && $pass_exit == $fail_exit } {
+        pass "$testname: outputs match (bug not triggered)"
+    } else {
+        set reason "outputs differ"
+        if { $pass_exit != $fail_exit } {
+            set reason "exit codes differ (pass=$pass_exit fail=$fail_exit)"
+        }
+        fail "$testname: $reason (bug triggered) pass='$pass_output' fail='$fail_output'"
+    }
+
+    # Cleanup
+    file delete -force $pass_exe $fail_exe
+}
+
+# Entry point
+old_bench_init
+
+foreach src [lsort [glob -nocomplain $srcdir/$subdir/*.c]] {
+    if { [runtest_file_p $runtests $src] } {
+        old_bench_run_test $src
+    }
+}
+
+old_bench_finish
